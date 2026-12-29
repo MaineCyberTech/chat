@@ -201,7 +201,7 @@ The `hardening/` data store is synchronized with the audit pipeline via `scripts
 | `packages/db/`       | Supabase client + types             | `src/config.ts`, `src/types.ts`, `src/stores/`                                                                                                         |
 | `infra/docker/`      | Compose files, Caddyfiles           | `docker-compose.devremote.yml`, `docker-compose.prod.yml`, `Caddyfile`, `Caddyfile.prod`                                                               |
 | `infra/terraform/`   | DO droplet + DNS                    | `main.tf`, `templates/cloud-init.yaml.tftpl`                                                                                                           |
-| `.github/workflows/` | CI/CD pipelines (19 workflows)      | See [Workflows section](#github-actions-workflows)                                                                                                     |
+| `.github/workflows/` | CI/CD pipelines (23 workflows)      | See [Workflows section](#github-actions-workflows)                                                                                                     |
 | `scripts/`           | Dev tooling + audit pipeline        | `setup-dev.ps1`, `teardown-dev.ps1`, `start-local-stack.ps1`, `audits/`, `hardening_runner/`, `hardening/sync_baseline.py`, `prompts/ingest_output.py` |
 | `supabase/`          | Local Supabase config + migrations  | `config.toml`, `migrations/`, `policies/`, `seeds/`                                                                                                    |
 | `hardening/`         | Hardening analysis artifacts        | `baselines/`, `exceptions/`, `history/`, `policies/`, `rules/`                                                                                         |
@@ -222,7 +222,7 @@ All features from the Mattermost comparative audit (July 4, 2026) have been impl
 - **Real-time**: Socket.io with Redis adapter (dev remote/prod), user presence (online/away/dnd), per-event auth
 - **Worker**: 6 BullMQ processors — webhook-delivery (HMAC + SSRF + circuit breaker + DLQ), notification (in-app + push VAPID + email Nodemailer), search-indexer (async tsvector), cleanup (old deliveries + dead letters + consent logs), data-retention (messages/audit/consent logs/channels/workspaces), reminder (due reminders polling)
 - **Infra**: RBAC (18 permissions × 3 roles), audit API, store abstraction layer, BFF layer, LiveKit WebRTC, per-channel notification preferences, custom user status, settings page
-- **CI/CD**: 19 GitHub Actions workflows, E2E tests, diff coverage, pre-commit hook, dependabot, SBOM generation, image vulnerability scanning
+- **CI/CD**: 23 GitHub Actions workflows, E2E tests, diff coverage, pre-commit hook, dependabot, SBOM generation, image vulnerability scanning
 - **Security**: All CSP/HSTS/metrics auth/SECURITY DEFINER/CSRF/rate limiter/query timeout/resilience hardening items resolved
 
 The July 6, 2026 audit pipeline reported 0 pending findings. That result is **superseded** by the repo-deep-dive audit run `20261003-0018` at `a72b8cc`, which found 1 P0 / 24 P1 — see [Release Readiness Status](docs/operations/release-readiness-status.md).
@@ -745,6 +745,7 @@ Detailed per-item tables for all hardening findings (P0-P3, Round 1 and Round 2)
 | `build-push.yml`                  | push develop                               | Build Docker images → push to GHCR `:dev` tag (path-filtered)                                |
 | `deploy-development.yml`          | push develop                               | SSH to droplet, transfer files, pipe images, compose up, health check                        |
 | `infra-development.yml`           | manual (plan default)                      | Terraform validate/plan; apply/destroy requires explicit apply + env gate                    |
+| `terraform-validate.yml`          | PR, manual                                 | No-secret Terraform fmt/validate (`init -backend=false`); never plans/applies                |
 | `deploy-production.yml`           | push main (app), manual (infra apply)      | Build/push images + deploy app; manual Terraform apply gated by confirmation/state isolation |
 | `supabase-migrations.yml`         | push develop, infra/\*\*                   | Supabase link + db push (runs before deploy)                                                 |
 | `e2e-daily.yml` (removed)         | schedule (consolidated into ci.yml)        | E2E health check now part of ci.yml schedule trigger                                         |
