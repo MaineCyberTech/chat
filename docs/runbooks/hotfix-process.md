@@ -38,7 +38,9 @@ git checkout -b hotfix/<issue-id>-<short-description>
 ### 4. Deploy with Manual Approval
 
 - Merge the PR into `main`
-- The `deploy-production.yml` workflow deploys automatically on `main` push
+- The `deploy-production.yml` workflow deploys the application on `main` push
+  (after the protected `production` environment approval); it does **not** run
+  Terraform apply on push
 - Monitor the health endpoint (`/healthz`) and Sentry for 10 minutes post-deploy
 - If issues arise, initiate rollback (see below)
 
@@ -76,9 +78,15 @@ If a hotfix causes regressions:
    git revert <hotfix-commit-hash>
    git push origin main
    ```
-2. Deployment happens automatically — confirm the rollback at `/healthz`
+2. The app deploy runs from the revert push after environment approval (it does
+   not apply Terraform) — confirm the rollback at `/healthz`
 3. If the revert conflicts, use `git revert --mainline 1 -m 1 <merge-commit-hash>` for the merge commit
 4. Create a new hotfix branch from the reverted state with the corrected fix
+
+> Terraform changes are separate: `deploy-production.yml` only applies
+> infrastructure on manual `workflow_dispatch` with
+> `apply_infrastructure=true` + `confirmation=APPLY-PRODUCTION`, and is blocked
+> until `infra/terraform/STATE-MIGRATION.md` is complete.
 
 ## Communication Template
 

@@ -12,7 +12,11 @@ The repository uses GitHub Environments for deployment gating.
 
 ### `production`
 
-- **Trigger**: Push to `main` branch or manual dispatch
+- **Trigger**: Push to `main` branch (application deploy only; resolves the
+  existing droplet IP via the DO API) or manual `workflow_dispatch`
+- **Terraform apply**: Manual `workflow_dispatch` only with
+  `apply_infrastructure=true` + `confirmation=APPLY-PRODUCTION`, after state
+  migration (`CHAT_TERRAFORM_STATE_ISOLATED=true`)
 - **Domain**: `chat.mainecybertech.com`
 - **Workflow**: `deploy-production.yml`
 
@@ -25,7 +29,7 @@ The repository uses GitHub Environments for deployment gating.
 ## Branch Strategy
 
 ```
-main      → production deploy
-develop   → development deploy
+main      → production app deploy on push (no Terraform apply)
+develop   → development app deploy on push
 feature/* → CI only (no deploy)
 ```

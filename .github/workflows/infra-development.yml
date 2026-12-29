@@ -2,8 +2,15 @@ name: Infra — Development
 
 # CI-P2-001: this workflow applies/destroys development infrastructure and was
 # previously triggered on every push to `develop`. It is now manual-only and
-# defaults to a read-only plan; destructive steps require the explicit `apply`
-# dispatch input *and* the protected `development` environment gate.
+# defaults to a read-only plan; destructive/state-mutating steps require the
+# explicit `apply` dispatch input *and* the protected `development` environment
+# gate. PR/manual syntax validation runs in terraform-validate.yml and in the
+# no-secret `validate` job below (`-backend=false`, no state/credentials).
+#
+# STATE BLOCKER: development and production currently share the
+# `chat-terraform-state` bucket/key with no state lockfile. Do not apply until
+# the owner-verified migration in infra/terraform/STATE-MIGRATION.md is complete
+# and repository variable CHAT_TERRAFORM_STATE_ISOLATED=true is set.
 on:
   workflow_dispatch:
     inputs:
@@ -12,6 +19,9 @@ on:
         required: false
         type: boolean
         default: false
+
+permissions:
+  contents: read
 
 concurrency:
   group: infra-dev-${{ github.ref }}
@@ -22,12 +32,43 @@ env:
   DOMAIN: mainecybertech.us
 
 jobs:
+  validate:
+    name: Validate Terraform (no backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: "~1.10"
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init (backend disabled)
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: Terraform validate
+        env:
+          TF_VAR_do_token: "validation-placeholder"
+          TF_VAR_environment: "development"
+          TF_VAR_domain: "example.invalid"
+          TF_VAR_cloudflare_zone_id: "validation-placeholder"
+          TF_VAR_cloudflare_api_token: "validation-placeholder"
+          TF_VAR_ssh_allowed_ips: "203.0.113.0/24"
+        run: terraform validate
+
   provision:
     name: Provision Infrastructure
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Requires the `development` environment (configure required reviewers there)
-    # before any dispatch reaches the destructive steps below.
+    # before any dispatch reaches the state-mutating/destructive steps below.
     environment: development
     outputs:
       droplet_ip: ${{ steps.terraform.outputs.droplet_ip }}
@@ -38,15 +79,30 @@ jobs:
         with:
           terraform_version: "~1.10"
 
-      - name: Cleanup duplicate droplets
-        if: ${{ inputs.apply }}
+      - name: Require explicit apply approval and verified state isolation
+        if: ${{ inputs.apply == true }}
+        env:
+          STATE_ISOLATED: ${{ vars.CHAT_TERRAFORM_STATE_ISOLATED }}
         run: |
-          curl -s -H "Authorization: Bearer ${{ secrets.DO_API_TOKEN }}" \
+          set -euo pipefail
+          if [[ "$STATE_ISOLATED" != "true" ]]; then
+            echo "::error::Refusing Terraform apply/import: dev/prod state is still shared with no lockfile (see infra/terraform/STATE-MIGRATION.md). Set repository variable CHAT_TERRAFORM_STATE_ISOLATED=true only after owner-verified state copy/cutover, locking, and versioning are complete."
+            exit 1
+          fi
+
+      - name: Cleanup duplicate droplets
+        if: ${{ inputs.apply == true }}
+        env:
+          DO_API_TOKEN: ${{ secrets.DO_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -sf -H "Authorization: Bearer $DO_API_TOKEN" \
             "https://api.digitalocean.com/v2/droplets?page=1&per_page=200" \
             | jq -r --arg name "chat-${ENVIRONMENT}" '[.droplets[] | select(.name==$name)] | sort_by(.created_at) | .[:-1][] | .id' \
             | while read -r OLD_ID; do
+              [ -n "$OLD_ID" ] || continue
               echo "Destroying old droplet $OLD_ID"
-              curl -s -X DELETE -H "Authorization: Bearer ${{ secrets.DO_API_TOKEN }}" \
+              curl -sf -X DELETE -H "Authorization: Bearer $DO_API_TOKEN" \
                 "https://api.digitalocean.com/v2/droplets/$OLD_ID"
             done
 
@@ -58,10 +114,12 @@ jobs:
         run: terraform init -input=false -backend-config="bucket=chat-terraform-state" -backend-config="endpoint=https://sfo3.digitaloceanspaces.com"
 
       - name: Import existing resources
+        if: ${{ inputs.apply == true }}
         working-directory: infra/terraform
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          DO_API_TOKEN: ${{ secrets.DO_API_TOKEN }}
           TF_VAR_do_token: ${{ secrets.DO_API_TOKEN }}
           TF_VAR_environment: ${{ env.ENVIRONMENT }}
           TF_VAR_domain: ${{ env.DOMAIN }}
@@ -69,55 +127,68 @@ jobs:
           TF_VAR_cloudflare_api_token: ${{ secrets.CF_API_TOKEN }}
           TF_VAR_ssh_allowed_ips: ${{ secrets.SSH_ALLOWED_IPS }}
         run: |
-          # Import droplet
-          DROPLET_JSON=$(curl -s -H "Authorization: Bearer ${{ secrets.DO_API_TOKEN }}" \
+          set -euo pipefail
+          import_if_absent() {
+            local address="$1" id="$2"
+            if terraform state show -no-color "$address" >/dev/null 2>&1; then
+              echo "$address already in state"
+            else
+              echo "Importing $address ($id)"
+              terraform import -input=false "$address" "$id"
+            fi
+          }
+          # Import droplet (newest if duplicates exist)
+          DROPLET_JSON=$(curl -sf -H "Authorization: Bearer $DO_API_TOKEN" \
             "https://api.digitalocean.com/v2/droplets?page=1&per_page=200")
-          echo "Droplet count: $(echo "$DROPLET_JSON" | jq '.droplets | length')"
-          DROPLET_ID=$(echo "$DROPLET_JSON" | jq -r --arg name "chat-${ENVIRONMENT}" '.droplets[] | select(.name==$name) | .id')
-          if [ -n "$DROPLET_ID" ]; then
-            echo "Importing droplet $DROPLET_ID"
-            terraform import -input=false digitalocean_droplet.chat "$DROPLET_ID" || echo "Droplet import failed (may already be in state)"
+          echo "Droplet count: $(printf '%s' "$DROPLET_JSON" | jq '.droplets | length')"
+          DROPLET_ID=$(printf '%s' "$DROPLET_JSON" | jq -r --arg name "chat-${ENVIRONMENT}" \
+            '[.droplets[] | select(.name==$name)] | sort_by(.created_at) | last | .id // empty')
+          if [[ -n "$DROPLET_ID" ]]; then
+            import_if_absent digitalocean_droplet.chat "$DROPLET_ID"
           else
             echo "No existing droplet found, will create new one"
           fi
           # Import firewall if it exists (pick newest)
-          FW_ID=$(curl -s -H "Authorization: Bearer ${{ secrets.DO_API_TOKEN }}" \
+          FW_ID=$(curl -sf -H "Authorization: Bearer $DO_API_TOKEN" \
             "https://api.digitalocean.com/v2/firewalls?page=1&per_page=200" \
             | jq -r --arg prefix "chat-${ENVIRONMENT}" '[.firewalls[] | select(.name | startswith($prefix))] | sort_by(.created_at) | last | .id // empty')
-          if [ -n "$FW_ID" ]; then
-            echo "Importing firewall $FW_ID"
-            terraform import -input=false digitalocean_firewall.chat "$FW_ID" || echo "Firewall import failed"
+          if [[ -n "$FW_ID" ]]; then
+            import_if_absent digitalocean_firewall.chat "$FW_ID"
           fi
           # Import DNS records
           for NAME in chat chat-api; do
-            RECORD_JSON=$(curl -s -H "Authorization: Bearer $TF_VAR_cloudflare_api_token" \
+            RECORD_JSON=$(curl -sf -H "Authorization: Bearer $TF_VAR_cloudflare_api_token" \
               "https://api.cloudflare.com/client/v4/zones/$TF_VAR_cloudflare_zone_id/dns_records?type=A&name=${NAME}.${{ env.DOMAIN }}")
-            RECORD_ID=$(echo "$RECORD_JSON" | jq -r '.result[0].id // empty')
-            if [ -n "$RECORD_ID" ]; then
+            RECORD_ID=$(printf '%s' "$RECORD_JSON" | jq -r '.result[0].id // empty')
+            if [[ -n "$RECORD_ID" ]]; then
               RESOURCE="cloudflare_dns_record.$([ "$NAME" = "chat" ] && echo "frontend" || echo "api")"
-              echo "Importing DNS $NAME ($RECORD_ID) as $RESOURCE"
-              terraform import -input=false "$RESOURCE" "$TF_VAR_cloudflare_zone_id/$RECORD_ID" || echo "DNS import failed"
+              import_if_absent "$RESOURCE" "$TF_VAR_cloudflare_zone_id/$RECORD_ID"
             fi
           done
 
       - name: Cleanup duplicate DNS records
-        if: ${{ inputs.apply }}
+        if: ${{ inputs.apply == true }}
+        env:
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: |
-          ZONE_ID="${{ secrets.CF_ZONE_ID }}"
-          TOKEN="${{ secrets.CF_API_TOKEN }}"
+          set -euo pipefail
           for NAME in chat chat-api; do
-            curl -s -H "Authorization: Bearer $TOKEN" \
-              "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/dns_records?type=A&name=${NAME}.${{ env.DOMAIN }}" \
+            curl -sf -H "Authorization: Bearer $CF_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/dns_records?type=A&name=${NAME}.${{ env.DOMAIN }}" \
               | jq -r '.result[].id' | while read -r ID; do
+                [ -n "$ID" ] || continue
                 echo "Deleting old DNS record $NAME (id=$ID)"
-                curl -s -X DELETE -H "Authorization: Bearer $TOKEN" \
-                  "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/dns_records/$ID"
+                curl -sf -X DELETE -H "Authorization: Bearer $CF_API_TOKEN" \
+                  "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/dns_records/$ID"
               done
           done
 
-      - name: Terraform Plan (read-only)
+      - name: Terraform Plan
+        id: plan
         working-directory: infra/terraform
         env:
+          APPLY: ${{ inputs.apply }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           TF_VAR_do_token: ${{ secrets.DO_API_TOKEN }}
@@ -129,11 +200,17 @@ jobs:
           TF_VAR_ci_ssh_key_fingerprint: ${{ secrets.CI_SSH_FINGERPRINT || '' }}
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL || '' }}
           TF_VAR_ssh_allowed_ips: ${{ secrets.SSH_ALLOWED_IPS }}
-        run: terraform plan -input=false -no-color
+        run: |
+          set -euo pipefail
+          if [[ "$APPLY" == "true" ]]; then
+            terraform plan -input=false -no-color -out=tfplan
+          else
+            terraform plan -input=false -no-color
+          fi
 
       - name: Terraform Apply
         id: terraform
-        if: ${{ inputs.apply }}
+        if: ${{ inputs.apply == true }}
         timeout-minutes: 5
         working-directory: infra/terraform
         env:
@@ -151,14 +228,17 @@ jobs:
           DO_PUBKEY: ${{ secrets.CI_SSH_PUBLIC_KEY }}
           DO_TOKEN: ${{ secrets.DO_API_TOKEN }}
         run: |
-          terraform apply -auto-approve -input=false
+          set -euo pipefail
+          # Apply the reviewed/saved plan file without -auto-approve.
+          terraform apply -input=false -no-color tfplan
           terraform output -raw droplet_ip > /tmp/droplet_ip
           echo "droplet_ip=$(cat /tmp/droplet_ip)" >> "$GITHUB_OUTPUT"
           echo "Droplet IP: $(cat /tmp/droplet_ip)"
 
       - name: Health check — wait for SSH
-        if: ${{ inputs.apply }}
+        if: ${{ inputs.apply == true }}
         run: |
+          set -euo pipefail
           IP="${{ steps.terraform.outputs.droplet_ip }}"
           echo "Waiting for SSH on $IP..."
           echo "${{ secrets.CI_SSH_PRIVATE_KEY }}" > /tmp/ssh_key
@@ -177,7 +257,7 @@ jobs:
           exit 1
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ inputs.apply }}
+        if: ${{ inputs.apply == true }}
         with:
           name: droplet-ip
           path: /tmp/droplet_ip
