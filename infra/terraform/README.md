@@ -54,15 +54,14 @@ Other prerequisites/blockers observed in the audit:
 ## Validation (safe; no state/secrets)
 
 PR and manual syntax validation runs in `.github/workflows/terraform-validate.yml`:
-`terraform fmt -check -recursive`, `terraform init -backend=false -input=false
--lockfile=readonly`, and `terraform validate`. It uses no backend, credentials,
+`terraform fmt -check -recursive`, `terraform init -backend=false -input=false`, and `terraform validate`. It uses no backend, credentials,
 state, or secrets and never plans/applies. Local equivalent (safe):
 
 ```bash
 cd infra/terraform
 terraform fmt -check -recursive
 # In an isolated workspace with no backend/credentials:
-terraform init -backend=false -input=false -lockfile=readonly
+terraform init -backend=false -input=false
 terraform validate
 ```
 
