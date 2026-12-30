@@ -19,7 +19,7 @@ resource "digitalocean_droplet" "chat" {
   ssh_keys   = var.ci_ssh_key_fingerprint != "" ? [var.ci_ssh_key_fingerprint] : []
 
   lifecycle {
-    ignore_changes  = [user_data]
+    ignore_changes = [user_data]
   }
 
   user_data = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
@@ -100,7 +100,7 @@ resource "digitalocean_firewall" "chat" {
 
 # Monitoring alerts (only create when alert_email is configured)
 resource "digitalocean_monitor_alert" "cpu_high" {
-  count = var.alert_email != "" ? 1 : 0
+  count   = var.alert_email != "" ? 1 : 0
   type    = "v1/insights/droplet/cpu"
   value   = "80"
   compare = "GreaterThan"
@@ -108,13 +108,13 @@ resource "digitalocean_monitor_alert" "cpu_high" {
   alerts {
     email = [var.alert_email]
   }
-  entities = [digitalocean_droplet.chat.id]
+  entities    = [digitalocean_droplet.chat.id]
   description = "CPU usage > 80% on chat-${var.environment}"
-  enabled = true
+  enabled     = true
 }
 
 resource "digitalocean_monitor_alert" "memory_high" {
-  count = var.alert_email != "" ? 1 : 0
+  count   = var.alert_email != "" ? 1 : 0
   type    = "v1/insights/droplet/memory_utilization_percent"
   value   = "80"
   compare = "GreaterThan"
@@ -122,13 +122,13 @@ resource "digitalocean_monitor_alert" "memory_high" {
   alerts {
     email = [var.alert_email]
   }
-  entities = [digitalocean_droplet.chat.id]
+  entities    = [digitalocean_droplet.chat.id]
   description = "Memory usage > 80% on chat-${var.environment}"
-  enabled = true
+  enabled     = true
 }
 
 resource "digitalocean_monitor_alert" "disk_full" {
-  count = var.alert_email != "" ? 1 : 0
+  count   = var.alert_email != "" ? 1 : 0
   type    = "v1/insights/droplet/disk_utilization_percent"
   value   = "90"
   compare = "GreaterThan"
@@ -136,9 +136,9 @@ resource "digitalocean_monitor_alert" "disk_full" {
   alerts {
     email = [var.alert_email]
   }
-  entities = [digitalocean_droplet.chat.id]
+  entities    = [digitalocean_droplet.chat.id]
   description = "Disk usage > 90% on chat-${var.environment}"
-  enabled = true
+  enabled     = true
 }
 
 # DNS records via Cloudflare

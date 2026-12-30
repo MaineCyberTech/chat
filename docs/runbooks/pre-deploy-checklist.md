@@ -49,20 +49,31 @@ The workflow registers this key with DigitalOcean automatically on first deploy.
 
 ## 3. First Deploy
 
-- [ ] Push to `develop` branch
+> Terraform apply is not triggerable by push. Complete the state-isolation
+> migration in `infra/terraform/STATE-MIGRATION.md` and configure the required
+> environment secrets first; `deploy-development.yml` resolves the existing
+> droplet IP and does not provision infrastructure.
+
+- [ ] Manually dispatch `infra-development.yml` with `apply=true` (plan-only
+      default first) after state isolation is verified; the protected
+      `development` environment and validation run first.
+- [ ] Push to `develop` branch (app deploy only)
 - [ ] Watch Actions tab:
   1. **validate** — lint, typecheck, test, build
-  2. **provision** — Terraform creates droplet + DNS records, returns IP
-  3. **build-images** — Docker multi-stage builds pushed to GHCR
-  4. **deploy** — SSH to droplet, clone repo, write env, pull images, compose up
-  5. **health check** — polls API `/healthz` until 200
+  2. **build-images** — Docker multi-stage builds pushed to GHCR
+  3. **deploy** — SSH to droplet, clone repo, write env, pull images, compose up
+  4. **health check** — polls API `/healthz` until 200
 - [ ] Verify: `curl https://chat-api.mainecybertech.us/healthz` returns 200
 - [ ] Verify: `https://chat.mainecybertech.us` loads the login page
 
 ## 4. Production (repeat)
 
-- [ ] Push to `main` or manually dispatch `deploy-production.yml`
-- [ ] Workflow provisions a separate `.com` droplet + DNS records
+- [ ] Push to `main` deploys the application only (resolves existing droplet
+      via DO API); it never applies Terraform.
+- [ ] To provision/change production infrastructure, manually dispatch
+      `deploy-production.yml` with `apply_infrastructure=true` and
+      `confirmation=APPLY-PRODUCTION` after the state migration and protected
+      environment approval; review the plan output first.
 - [ ] Verify: `https://chat-api.mainecybertech.com/healthz`
 
 ## GitHub Secrets Summary

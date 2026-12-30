@@ -62,7 +62,7 @@ Push to `develop` → [GitHub Actions](https://github.com/MaineCyberTech/chat/ac
 | Workers    | 4 BullMQ processors (webhooks, notifications, search, cleanup)              |
 | Auth       | Supabase Auth (magic link), JWT middleware, RBAC (18 permissions — 3 roles) |
 | Infra      | Docker Compose, Caddy (TLS), DigitalOcean, Terraform                        |
-| CI/CD      | GitHub Actions (19 workflows), Playwright E2E                               |
+| CI/CD      | GitHub Actions (23 workflows), Playwright E2E                               |
 | Monitoring | Sentry, k6 load testing, Playwright visual snapshots                        |
 
 ## Scripts

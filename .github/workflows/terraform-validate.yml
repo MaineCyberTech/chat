@@ -1,0 +1,51 @@
+name: Terraform Validate
+
+# Safe PR/manual syntax validation for infra/terraform.
+# No backend, state, credentials, or secrets are used: -backend=false keeps
+# init/validate away from remote state. This workflow never plans or applies.
+on:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - "infra/terraform/**"
+      - ".github/workflows/terraform-validate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Terraform fmt + validate (no backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: "1.15.9"
+          terraform_wrapper: false
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init (backend disabled)
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform validate
+        env:
+          TF_VAR_do_token: "validation-placeholder"
+          TF_VAR_environment: "development"
+          TF_VAR_domain: "example.invalid"
+          TF_VAR_cloudflare_zone_id: "validation-placeholder"
+          TF_VAR_cloudflare_api_token: "validation-placeholder"
+          TF_VAR_ssh_allowed_ips: "203.0.113.0/24"
+        run: terraform validate

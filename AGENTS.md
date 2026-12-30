@@ -201,7 +201,7 @@ The `hardening/` data store is synchronized with the audit pipeline via `scripts
 | `packages/db/`       | Supabase client + types             | `src/config.ts`, `src/types.ts`, `src/stores/`                                                                                                         |
 | `infra/docker/`      | Compose files, Caddyfiles           | `docker-compose.devremote.yml`, `docker-compose.prod.yml`, `Caddyfile`, `Caddyfile.prod`                                                               |
 | `infra/terraform/`   | DO droplet + DNS                    | `main.tf`, `templates/cloud-init.yaml.tftpl`                                                                                                           |
-| `.github/workflows/` | CI/CD pipelines (19 workflows)      | See [Workflows section](#github-actions-workflows)                                                                                                     |
+| `.github/workflows/` | CI/CD pipelines (23 workflows)      | See [Workflows section](#github-actions-workflows)                                                                                                     |
 | `scripts/`           | Dev tooling + audit pipeline        | `setup-dev.ps1`, `teardown-dev.ps1`, `start-local-stack.ps1`, `audits/`, `hardening_runner/`, `hardening/sync_baseline.py`, `prompts/ingest_output.py` |
 | `supabase/`          | Local Supabase config + migrations  | `config.toml`, `migrations/`, `policies/`, `seeds/`                                                                                                    |
 | `hardening/`         | Hardening analysis artifacts        | `baselines/`, `exceptions/`, `history/`, `policies/`, `rules/`                                                                                         |
@@ -222,7 +222,7 @@ All features from the Mattermost comparative audit (July 4, 2026) have been impl
 - **Real-time**: Socket.io with Redis adapter (dev remote/prod), user presence (online/away/dnd), per-event auth
 - **Worker**: 6 BullMQ processors — webhook-delivery (HMAC + SSRF + circuit breaker + DLQ), notification (in-app + push VAPID + email Nodemailer), search-indexer (async tsvector), cleanup (old deliveries + dead letters + consent logs), data-retention (messages/audit/consent logs/channels/workspaces), reminder (due reminders polling)
 - **Infra**: RBAC (18 permissions × 3 roles), audit API, store abstraction layer, BFF layer, LiveKit WebRTC, per-channel notification preferences, custom user status, settings page
-- **CI/CD**: 19 GitHub Actions workflows, E2E tests, diff coverage, pre-commit hook, dependabot, SBOM generation, image vulnerability scanning
+- **CI/CD**: 23 GitHub Actions workflows, E2E tests, diff coverage, pre-commit hook, dependabot, SBOM generation, image vulnerability scanning
 - **Security**: All CSP/HSTS/metrics auth/SECURITY DEFINER/CSRF/rate limiter/query timeout/resilience hardening items resolved
 
 The July 6, 2026 audit pipeline reported 0 pending findings. That result is **superseded** by the repo-deep-dive audit run `20261003-0018` at `a72b8cc`, which found 1 P0 / 24 P1 — see [Release Readiness Status](docs/operations/release-readiness-status.md).
@@ -280,11 +280,11 @@ Full audit pipeline executed across 8 batches (58 prompts, 624 initial findings)
 
 Two GitHub Actions to seed hosted Supabase with test data:
 
-| Workflow                 | Trigger             | Purpose                                    |
-| ------------------------ | ------------------- | ------------------------------------------ |
-| `seed-database.yml`      | `workflow_dispatch` | Full seed: auth users + data (files 01-05) |
-| `deploy-development.yml` | push develop        | Deploy + seed (includes auth step)         |
-| `deploy-production.yml`  | push main           | Deploy + seed (includes auth step)         |
+| Workflow                 | Trigger                            | Purpose                                       |
+| ------------------------ | ---------------------------------- | --------------------------------------------- |
+| `seed-database.yml`      | `workflow_dispatch`                | Full seed: auth users + data (files 01-05)    |
+| `deploy-development.yml` | push develop                       | Deploy + seed (includes auth step)            |
+| `deploy-production.yml`  | push main (app only), manual apply | App deploy + manual gated Terraform provision |
 
 ### Architecture — Why Not Admin API
 
@@ -738,29 +738,30 @@ Detailed per-item tables for all hardening findings (P0-P3, Round 1 and Round 2)
 
 ## GitHub Actions Workflows
 
-| Workflow                          | Trigger                                    | Purpose                                                                   |
-| --------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------- |
-| `ci.yml`                          | push main/develop, PR, schedule (weekdays) | Calls reusable validate.yml (test, lint, typecheck, build, E2E)           |
-| `validate.yml`                    | workflow_call                              | Reusable: test, lint, typecheck, build jobs with Node 22 + pnpm cache     |
-| `build-push.yml`                  | push develop                               | Build Docker images → push to GHCR `:dev` tag (path-filtered)             |
-| `deploy-development.yml`          | push develop                               | SSH to droplet, transfer files, pipe images, compose up, health check     |
-| `infra-development.yml`           | push infra/\*\* changes                    | Terraform provision droplet + DNS + firewall + SSH key registration       |
-| `deploy-production.yml`           | push main, manual                          | Build + push `:latest` images, deploy to production droplet, health check |
-| `supabase-migrations.yml`         | push develop, infra/\*\*                   | Supabase link + db push (runs before deploy)                              |
-| `e2e-daily.yml` (removed)         | schedule (consolidated into ci.yml)        | E2E health check now part of ci.yml schedule trigger                      |
-| `load-test.yml`                   | schedule, manual                           | Weekly k6 smoke test against production                                   |
-| `audit-ci.yml`                    | workflow_dispatch                          | CI audit badge generation                                                 |
-| `audit-ci-autocommit.yml`         | workflow_dispatch                          | Auto-commit audit CI results                                              |
-| `audit-badges-autocommit.yml`     | workflow_dispatch                          | Auto-commit audit badge updates                                           |
-| `audit-pr-gate.yml`               | PR                                         | Audit-based PR gate checks                                                |
-| `audit-release-certification.yml` | release                                    | Release certification audit                                               |
-| `environment-promotion-audit.yml` | workflow_dispatch                          | Environment promotion audit                                               |
-| `executive-stakeholder-pack.yml`  | workflow_dispatch                          | Generate executive/stakeholder report pack                                |
-| `feature-rollout-checkpoint.yml`  | workflow_dispatch                          | Feature rollout checkpoint audit                                          |
-| `governance.yml`                  | workflow_dispatch                          | Governance policy enforcement                                             |
-| `hardening-automation-runner.yml` | workflow_dispatch                          | Automated hardening analysis runner                                       |
-| `hardening.yml`                   | workflow_dispatch                          | Runs hardening pipeline via `run_hardening_pipeline.py`                   |
-| `platform.yml`                    | workflow_dispatch                          | Platform-level CI/CD orchestration                                        |
+| Workflow                          | Trigger                                    | Purpose                                                                                      |
+| --------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `ci.yml`                          | push main/develop, PR, schedule (weekdays) | Calls reusable validate.yml (test, lint, typecheck, build, E2E)                              |
+| `validate.yml`                    | workflow_call                              | Reusable: test, lint, typecheck, build jobs with Node 22 + pnpm cache                        |
+| `build-push.yml`                  | push develop                               | Build Docker images → push to GHCR `:dev` tag (path-filtered)                                |
+| `deploy-development.yml`          | push develop                               | SSH to droplet, transfer files, pipe images, compose up, health check                        |
+| `infra-development.yml`           | manual (plan default)                      | Terraform validate/plan; apply/destroy requires explicit apply + env gate                    |
+| `terraform-validate.yml`          | PR, manual                                 | No-secret Terraform fmt/validate (`init -backend=false`); never plans/applies                |
+| `deploy-production.yml`           | push main (app), manual (infra apply)      | Build/push images + deploy app; manual Terraform apply gated by confirmation/state isolation |
+| `supabase-migrations.yml`         | push develop, infra/\*\*                   | Supabase link + db push (runs before deploy)                                                 |
+| `e2e-daily.yml` (removed)         | schedule (consolidated into ci.yml)        | E2E health check now part of ci.yml schedule trigger                                         |
+| `load-test.yml`                   | schedule, manual                           | Weekly k6 smoke test against production                                                      |
+| `audit-ci.yml`                    | workflow_dispatch                          | CI audit badge generation                                                                    |
+| `audit-ci-autocommit.yml`         | workflow_dispatch                          | Auto-commit audit CI results                                                                 |
+| `audit-badges-autocommit.yml`     | workflow_dispatch                          | Auto-commit audit badge updates                                                              |
+| `audit-pr-gate.yml`               | PR                                         | Audit-based PR gate checks                                                                   |
+| `audit-release-certification.yml` | release                                    | Release certification audit                                                                  |
+| `environment-promotion-audit.yml` | workflow_dispatch                          | Environment promotion audit                                                                  |
+| `executive-stakeholder-pack.yml`  | workflow_dispatch                          | Generate executive/stakeholder report pack                                                   |
+| `feature-rollout-checkpoint.yml`  | workflow_dispatch                          | Feature rollout checkpoint audit                                                             |
+| `governance.yml`                  | workflow_dispatch                          | Governance policy enforcement                                                                |
+| `hardening-automation-runner.yml` | workflow_dispatch                          | Automated hardening analysis runner                                                          |
+| `hardening.yml`                   | workflow_dispatch                          | Runs hardening pipeline via `run_hardening_pipeline.py`                                      |
+| `platform.yml`                    | workflow_dispatch                          | Platform-level CI/CD orchestration                                                           |
 
 ## Environments
 
